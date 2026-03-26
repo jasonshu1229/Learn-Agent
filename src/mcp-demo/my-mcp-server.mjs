@@ -73,9 +73,9 @@ server.registerResource(
     return {
       contents: [
         {
-          url: "doc://guide",
+          uri: "doc://guide",
           mimeType: "text/plain",
-          content: `欢迎使用我的 MCP 服务器！\n\n这是一个示例服务器，包含了一个查询用户信息的工具。您可以通过调用 "query_user" 工具并提供用户 ID 来获取用户的详细信息。\n\n例如，调用 "query_user" 工具并输入 "001" 将返回张三的用户信息。\n\n可用的用户 ID 包括：001, 002, 003。\n\n如果您输入了一个不存在的用户 ID，服务器将提示未找到该用户的信息。
+          text: `欢迎使用我的 MCP 服务器！\n\n这是一个示例服务器，包含了一个查询用户信息的工具。您可以通过调用 "query_user" 工具并提供用户 ID 来获取用户的详细信息。\n\n例如，调用 "query_user" 工具并输入 "001" 将返回张三的用户信息。\n\n可用的用户 ID 包括：001, 002, 003。\n\n如果您输入了一个不存在的用户 ID，服务器将提示未找到该用户的信息。
         
         
         使用：在 VS Code 等 MCP Client 中通过自然语言对话，Cursor 会自动调用相应工具
