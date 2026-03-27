@@ -26,6 +26,17 @@ const mcpClient = new MultiServerMCPClient({
         "/Users/liangshuhao/liangshuhao/ai/tool-test/src/mcp-demo/my-mcp-server.mjs",
       ],
     },
+    "amap-maps-streamableHTTP": {
+      url: "https://mcp.amap.com/mcp?key=" + process.env.AMAP_MAPS_API_KEY,
+    },
+    filesystem: {
+      command: "npx",
+      args: [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        // ...(process.env.ALLOWED_PATHS.split(",") || []),
+      ],
+    },
   },
 });
 
