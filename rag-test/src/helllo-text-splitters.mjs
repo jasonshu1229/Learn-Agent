@@ -11,19 +11,25 @@ import { Document } from "@langchain/core/documents";
  * 在 ESM 脚本中没有内置的 __dirname，所以这里手动把当前文件路径转换出来。
  * 后面读取 data 目录时会用到它。
  */
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-console.log("__filename：", __filename);
-console.log("__dirname", __dirname);
+const __filename = fileURLToPath(import.meta.url); // 当前系统模块 URL 转换成文件路径
+const __dirname = path.dirname(__filename); // 从文件路径中提取目录路径
 
 /**
  * 这里把知识库原始资料放在 data/friendship-story 目录中。
- * 这样比把所有文本都硬编码在脚本里更接近真实 RAG：
- * 真实项目里，原始数据通常来自 markdown、txt、pdf、数据库或网页。
  */
 const dataDirectory = path.join(__dirname, "../data/friendship-story");
 console.log("dataDirectory：", dataDirectory);
+
+/**
+ * 你当前接入的 embedding 服务对“单次批量输入条数”有限制。
+ * 这次报错里已经明确提示：一次请求最多只能带 10 条内容。
+ *
+ * LangChain 的 OpenAIEmbeddings 默认 batchSize 比这个大很多，
+ * 所以当 chunk 数量超过 10 时，就会在向量化阶段触发 400 错误。
+ *
+ * 这里把批次大小显式收紧到 10，并允许你通过环境变量继续调小。
+ */
+const embeddingsBatchSize = Number(process.env.EMBEDDINGS_BATCH_SIZE ?? 10);
 
 /**
  * ChatOpenAI 负责最终的“生成回答”阶段。
@@ -45,6 +51,7 @@ const model = new ChatOpenAI({
 const embeddings = new OpenAIEmbeddings({
   model: process.env.EMBEDDINGS_MODEL,
   apiKey: process.env.OPENAI_API_KEY,
+  batchSize: embeddingsBatchSize,
   configuration: {
     baseURL: process.env.OPENAI_BASE_URL,
   },
@@ -121,13 +128,14 @@ function attachChunkMetadata(splitDocs) {
   });
 }
 
+// 先把原始文档读进来，看看它们的结构和内容。
 const sourceDocuments = await loadSourceDocuments();
-console.log("sourceDocuments：", sourceDocuments);
 
 console.log("=".repeat(80));
 console.log("第一步：读取原始知识库资料");
 console.log("=".repeat(80));
 console.log(`原始文档数量：${sourceDocuments.length}`);
+console.log(`Embedding 批次大小：${embeddingsBatchSize}`);
 sourceDocuments.forEach((doc, index) => {
   console.log(
     `[原始文档 ${index + 1}] 标题=${doc.metadata.title}，来源=${doc.metadata.source}`,
@@ -146,10 +154,9 @@ sourceDocuments.forEach((doc, index) => {
  * 这里选择较小的 chunkSize，是为了在这个示例中更容易看出“切块”的效果。
  */
 const textSplitter = new RecursiveCharacterTextSplitter({
-  chunkSize: 140,
-  chunkOverlap: 40,
-  // 这个 separators 列表的顺序也很重要，切分时会优先使用前面的分隔符。
-  separators: ["\n\n", "\n", "。", "，", " ", ""],
+  chunkSize: 140, // 每个分块的字符数
+  chunkOverlap: 40, // 分块之间的重叠字符数，帮助保留上下文连续性
+  separators: ["\n\n", "\n", "。", "，", " ", ""], // 切分优先级：先按段落切，再按行切，再按句号切，依次类推
 });
 
 /**
@@ -196,80 +203,80 @@ const questions = [
   "贝贝原本为什么不敢参加足球比赛？",
 ];
 
-// for (const question of questions) {
-//   console.log("\n" + "=".repeat(80));
-//   console.log(`问题：${question}`);
-//   console.log("=".repeat(80));
+for (const question of questions) {
+  console.log("\n" + "=".repeat(80));
+  console.log(`问题：${question}`);
+  console.log("=".repeat(80));
 
-//   /**
-//    * retriever.invoke(question) 是最常见的检索入口。
-//    * 它会返回与问题最相关的若干个文档切片。
-//    */
-//   const retrievedDocs = await retriever.invoke(question);
+  /**
+   * retriever.invoke(question) 是最常见的检索入口。
+   * 它会返回与问题最相关的若干个文档切片。
+   */
+  const retrievedDocs = await retriever.invoke(question);
 
-//   /**
-//    * 额外执行一次 similaritySearchWithScore，是为了把“检索分数”打印出来。
-//    * 对学习 RAG 特别有帮助，因为你能更直观地看到：
-//    * 模型为什么召回这些 chunk，而不是别的 chunk。
-//    */
-//   const scoredResults = await vectorStore.similaritySearchWithScore(
-//     question,
-//     4,
-//   );
+  /**
+   * 额外执行一次 similaritySearchWithScore，是为了把“检索分数”打印出来。
+   * 对学习 RAG 特别有帮助，因为你能更直观地看到：
+   * 模型为什么召回这些 chunk，而不是别的 chunk。
+   */
+  const scoredResults = await vectorStore.similaritySearchWithScore(
+    question,
+    4,
+  );
 
-//   console.log("\n【检索到的文档切片及相似度】");
-//   retrievedDocs.forEach((doc, index) => {
-//     const matchedResult = scoredResults.find(([scoredDoc]) => {
-//       return (
-//         scoredDoc.metadata.source === doc.metadata.source &&
-//         scoredDoc.metadata.chunkIndex === doc.metadata.chunkIndex
-//       );
-//     });
+  console.log("\n【检索到的文档切片及相似度】");
+  retrievedDocs.forEach((doc, index) => {
+    const matchedResult = scoredResults.find(([scoredDoc]) => {
+      return (
+        scoredDoc.metadata.source === doc.metadata.source &&
+        scoredDoc.metadata.chunkIndex === doc.metadata.chunkIndex
+      );
+    });
 
-//     /**
-//      * MemoryVectorStore 返回的 score 更接近“距离”概念。
-//      * 这里为了方便理解，简单地转成一个越大越像“相似度高”的展示值。
-//      * 这个值只是教学展示，不适合作为严格业务指标。
-//      */
-//     const rawScore = matchedResult ? matchedResult[1] : null;
-//     const similarity =
-//       typeof rawScore === "number" ? (1 - rawScore).toFixed(4) : "N/A";
+    /**
+     * MemoryVectorStore 返回的 score 更接近“距离”概念。
+     * 这里为了方便理解，简单地转成一个越大越像“相似度高”的展示值。
+     * 这个值只是教学展示，不适合作为严格业务指标。
+     */
+    const rawScore = matchedResult ? matchedResult[1] : null;
+    const similarity =
+      typeof rawScore === "number" ? (1 - rawScore).toFixed(4) : "N/A";
 
-//     console.log(
-//       `\n[切片 ${index + 1}] 相似度=${similarity} 来源=${doc.metadata.source} chunk=${doc.metadata.chunkIndex}/${doc.metadata.chunkTotal}`,
-//     );
-//     console.log(`标题：${doc.metadata.title}`);
-//     console.log(`内容：${doc.pageContent}`);
-//   });
+    console.log(
+      `\n[切片 ${index + 1}] 相似度=${similarity} 来源=${doc.metadata.source} chunk=${doc.metadata.chunkIndex}/${doc.metadata.chunkTotal}`,
+    );
+    console.log(`标题：${doc.metadata.title}`);
+    console.log(`内容：${doc.pageContent}`);
+  });
 
-//   /**
-//    * 把检索到的 chunk 拼成上下文，交给大模型生成答案。
-//    * 这就是最经典、最容易理解的 RAG 形式：
-//    * 先检索，再把检索结果拼进 prompt。
-//    */
-//   const context = retrievedDocs
-//     .map((doc, index) => {
-//       return [
-//         `[片段${index + 1}]`,
-//         `来源：${doc.metadata.source}`,
-//         `标题：${doc.metadata.title}`,
-//         `内容：${doc.pageContent}`,
-//       ].join("\n");
-//     })
-//     .join("\n\n━━━━━\n\n");
+  /**
+   * 把检索到的 chunk 拼成上下文，交给大模型生成答案。
+   * 这就是最经典、最容易理解的 RAG 形式：
+   * 先检索，再把检索结果拼进 prompt。
+   */
+  const context = retrievedDocs
+    .map((doc, index) => {
+      return [
+        `[片段${index + 1}]`,
+        `来源：${doc.metadata.source}`,
+        `标题：${doc.metadata.title}`,
+        `内容：${doc.pageContent}`,
+      ].join("\n");
+    })
+    .join("\n\n━━━━━\n\n");
 
-//   const prompt = `你是一位讲故事的老师。
-// 请严格基于下面检索到的故事片段回答问题，尽量使用清晰、温暖、自然的中文。
-// 如果资料里没有提到相关细节，就明确回答：“这些资料里还没有提到这个细节。”
+  const prompt = `你是一位讲故事的老师。
+请严格基于下面检索到的故事片段回答问题，尽量使用清晰、温暖、自然的中文。
+如果资料里没有提到相关细节，就明确回答：“这些资料里还没有提到这个细节。”
 
-// 故事片段：
-// ${context}
+故事片段：
+${context}
 
-// 问题：${question}
+问题：${question}
 
-// 老师的回答：`;
+老师的回答：`;
 
-//   console.log("\n【AI 回答】");
-//   const response = await model.invoke(prompt);
-//   console.log(response.content);
-// }
+  console.log("\n【AI 回答】");
+  const response = await model.invoke(prompt);
+  console.log(response.content);
+}
